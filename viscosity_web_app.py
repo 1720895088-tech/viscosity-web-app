@@ -1,10 +1,11 @@
 from pathlib import Path
 
-import joblib
 import numpy as np
 import pandas as pd
 import streamlit as st
+from xgboost import Booster, DMatrix
 
+from portable_models import load_critical_temperature, load_positive_bp
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -19,11 +20,7 @@ DATASETS = {
         "columns": ["SiO2", "Al2O3", "Fe2O3", "CaO", "MgO", "K2O", "Na2O", "Si_AI", "T", "viscosity"],
         "feature_cols": ["SiO2", "Al2O3", "Fe2O3", "CaO", "MgO", "K2O", "Na2O", "Si_AI", "T"],
         "fixed_model": "xgb",
-        "model_dir": BASE_DIR / "trained_newton_models_drop3",
-        "summary_file": BASE_DIR / "trained_newton_models_drop3" / "newton_drop3_model_summary.csv",
-        "model_files": {
-            "xgb": "newton_drop3_xgb_model.joblib",
-        },
+        "model_file": BASE_DIR / "trained_newton_models_drop3" / "newton_drop3_xgb_model.ubj",
         "scope_note": "This model was trained on Newtonian-system data and is recommended for interpolation or near-neighbor prediction within the training range.",
     },
     "nonnewton": {
@@ -32,11 +29,7 @@ DATASETS = {
         "columns": ["SiO2", "Al2O3", "CaO", "Fe2O3", "MgO", "K2O", "Na2O", "Si_AI", "shearrate", "T", "viscosity"],
         "feature_cols": ["SiO2", "Al2O3", "CaO", "Fe2O3", "MgO", "K2O", "Na2O", "Si_AI", "shearrate", "T"],
         "fixed_model": "bp",
-        "model_dir": BASE_DIR / "trained_nonnewton_models",
-        "summary_file": BASE_DIR / "trained_nonnewton_models" / "nonnewton_model_summary.csv",
-        "model_files": {
-            "bp": "nonnewton_bp_model.joblib",
-        },
+        "model_file": BASE_DIR / "trained_nonnewton_models" / "nonnewton_positivebp_094165.npz",
         "scope_note": "This model was trained on non-Newtonian-system data.",
     },
 }
@@ -75,20 +68,18 @@ def load_dataset(dataset_name: str):
 
 
 @st.cache_resource(show_spinner=True)
-def get_saved_model(dataset_name: str, model_name: str):
+def get_saved_model(dataset_name: str):
     cfg = DATASETS[dataset_name]
-    model_path = cfg["model_dir"] / cfg["model_files"][model_name]
-    if not model_path.exists():
-        raise FileNotFoundError(f"Model file not found: {model_path}")
-    return joblib.load(model_path)
+    if cfg["fixed_model"] == "bp":
+        return load_positive_bp(cfg["model_file"])
+    booster = Booster(params={"nthread": 1})
+    booster.load_model(bytearray(cfg["model_file"].read_bytes()))
+    return booster
 
 
 @st.cache_resource(show_spinner=True)
 def get_critical_temperature_model():
-    model_path = CRITICAL_MODEL_DIR / "critical_temperature_best_model.joblib"
-    if not model_path.exists():
-        raise FileNotFoundError(f"Critical temperature model file not found: {model_path}")
-    return joblib.load(model_path)
+    return load_critical_temperature(CRITICAL_MODEL_DIR / "critical_temperature_portable.npz")
 
 
 @st.cache_data(show_spinner=False)
@@ -114,17 +105,6 @@ def format_metrics_table(df):
     visible_cols = [col for col in preferred_cols if col in df.columns]
 
     return df[visible_cols]
-
-
-def get_metrics_table(dataset_name: str):
-    path = DATASETS[dataset_name]["summary_file"]
-    if path.exists():
-        df = pd.read_csv(path)
-        fixed_label = MODEL_LABELS[DATASETS[dataset_name]["fixed_model"]]
-        if "model" in df.columns:
-            df = df[df["model"] == fixed_label].reset_index(drop=True)
-        return format_metrics_table(df)
-    return pd.DataFrame()
 
 
 def get_critical_metrics_table():
@@ -197,7 +177,7 @@ for idx, feature in enumerate(common_features + ["T", "shearrate"]):
 
 st.divider()
 
-if st.button("Run Prediction", type="primary", use_container_width=True):
+if st.button("Run Prediction", type="primary", width="stretch"):
     critical_input = pd.DataFrame(
         [[
             inputs["SiO2"],
@@ -223,8 +203,12 @@ if st.button("Run Prediction", type="primary", use_container_width=True):
     selected_model = cfg["fixed_model"]
 
     X_input = pd.DataFrame([inputs])[cfg["feature_cols"]]
-    model = get_saved_model(current_dataset, selected_model)
-    pred = float(model.predict(X_input)[0])
+    model = get_saved_model(current_dataset)
+    if selected_model == "xgb":
+        # The original XGBoost was fitted on log1p(viscosity).
+        pred = float(np.expm1(model.predict(DMatrix(X_input, nthread=1)))[0])
+    else:
+        pred = float(model.predict(X_input)[0])
 
     left, right = st.columns([1.2, 1.0])
 
@@ -250,26 +234,12 @@ if st.button("Run Prediction", type="primary", use_container_width=True):
 
 st.divider()
 
-left_ref, right_ref = st.columns(2)
-
-with left_ref:
-    st.subheader("Critical Temperature Model Performance")
-    critical_metrics = get_critical_metrics_table()
-
-    if not critical_metrics.empty:
-        st.dataframe(critical_metrics, use_container_width=True, hide_index=True)
-    else:
-        st.info("Critical temperature model performance table was not found.")
-
-with right_ref:
-    st.subheader("Viscosity Model Performance")
-    current_dataset_for_table = dataset_name if dataset_name is not None else "newton"
-    metrics_df = get_metrics_table(current_dataset_for_table)
-
-    if not metrics_df.empty:
-        st.dataframe(metrics_df, use_container_width=True, hide_index=True)
-    else:
-        st.info("The performance table for the selected system was not found.")
+st.subheader("Critical Temperature Model Performance")
+critical_metrics = get_critical_metrics_table()
+if not critical_metrics.empty:
+    st.dataframe(critical_metrics, width="stretch", hide_index=True)
+else:
+    st.info("Critical temperature model performance table was not found.")
 
 with st.expander("App Notes"):
     st.write(
