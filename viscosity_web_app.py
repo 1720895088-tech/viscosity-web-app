@@ -102,6 +102,10 @@ def format_warning(value, min_v, max_v):
     return "Within training range"
 
 
+def remember_shear_rate():
+    st.session_state["saved_shear_rate"] = st.session_state["_shear_rate_input"]
+
+
 st.set_page_config(page_title="Viscosity Prediction App", page_icon="📈", layout="wide")
 
 st.title("Viscosity Prediction App")
@@ -139,22 +143,32 @@ inputs = {}
 cols = st.columns(3)
 common_features = ["SiO2", "Al2O3", "Fe2O3", "CaO", "MgO", "K2O", "Na2O", "Si_AI"]
 
-for idx, feature in enumerate(common_features + ["T", "shearrate"]):
-    if feature == "shearrate":
-        meta = nonnewton_ranges[feature]
-    else:
-        meta = common_ranges[feature]
-
-    label = DISPLAY_LABELS[feature]
-
+for idx, feature in enumerate(common_features + ["T"]):
+    meta = common_ranges[feature]
     with cols[idx % 3]:
         inputs[feature] = st.number_input(
-            label,
+            DISPLAY_LABELS[feature],
             min_value=float(meta["min"]),
             max_value=float(meta["max"]),
             value=float(meta["mean"]),
             step=float(max((meta["max"] - meta["min"]) / 200, 0.01)),
             format="%.6f",
+        )
+
+if dataset_name != "newton":
+    meta = nonnewton_ranges["shearrate"]
+    if "_shear_rate_input" not in st.session_state:
+        st.session_state["_shear_rate_input"] = st.session_state.get("saved_shear_rate", meta["mean"])
+
+    with cols[0]:
+        inputs["shearrate"] = st.number_input(
+            DISPLAY_LABELS["shearrate"],
+            min_value=meta["min"],
+            max_value=meta["max"],
+            step=max((meta["max"] - meta["min"]) / 200, 0.01),
+            format="%.6f",
+            key="_shear_rate_input",
+            on_change=remember_shear_rate,
         )
 
 st.divider()
