@@ -11,7 +11,6 @@ BASE_DIR = Path(__file__).resolve().parent
 
 CRITICAL_MODEL_DIR = BASE_DIR / "trained_critical_temperature_models"
 CRITICAL_FEATURE_COLS = ["SiO2", "Al2O3", "Fe2O3", "CaO", "MgO", "K2O", "Na2O", "Si/Al"]
-CRITICAL_SUMMARY_FILE = CRITICAL_MODEL_DIR / "critical_temperature_best_model_summary.csv"
 
 DATASETS = {
     "newton": {
@@ -95,23 +94,6 @@ def get_feature_ranges(dataset_name: str):
             "mean": float(series.mean()),
         }
     return stats
-
-
-def format_metrics_table(df):
-    df = df.drop(columns=["split_seed", "candidate_id"], errors="ignore")
-    df = df.rename(columns={"model": "Model", "best_model": "Model"})
-
-    preferred_cols = ["Model", "R2", "RMSE", "MAE", "MAPE"]
-    visible_cols = [col for col in preferred_cols if col in df.columns]
-
-    return df[visible_cols]
-
-
-def get_critical_metrics_table():
-    if CRITICAL_SUMMARY_FILE.exists():
-        df = pd.read_csv(CRITICAL_SUMMARY_FILE)
-        return format_metrics_table(df)
-    return pd.DataFrame()
 
 
 def format_warning(value, min_v, max_v):
@@ -231,15 +213,6 @@ if st.button("Run Prediction", type="primary", width="stretch"):
             meta = nonnewton_ranges["shearrate"]
             state = format_warning(inputs["shearrate"], meta["min"], meta["max"])
             st.write(f"- `shearrate`: {state}")
-
-st.divider()
-
-st.subheader("Critical Temperature Model Performance")
-critical_metrics = get_critical_metrics_table()
-if not critical_metrics.empty:
-    st.dataframe(critical_metrics, width="stretch", hide_index=True)
-else:
-    st.info("Critical temperature model performance table was not found.")
 
 with st.expander("App Notes"):
     st.write(
